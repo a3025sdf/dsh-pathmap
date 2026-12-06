@@ -18,6 +18,7 @@
 - **登记、改登记、作废登记都是直接改文件**：`pathmap_register` / `pathmap_update` 写进去就生效，没有撤销键；改错了只能自己照着 `journal.jsonl` 回滚。
 - **`dataDir` 指向哪，它就往哪写。** 别指向在用项目目录、Git 仓库根目录、云盘同步目录——指进仓库，你的登记数据会跟着被提交。
 - **治理闸门会拦写入**，包括拦住你原本想做的操作。这是它的设计，不是 bug。
+- **闸门只拦 `write` / `edit` 两个工具**。在命令行里写文件（比如 `pwsh` 的 `Set-Content`）它拦不住。它是防手滑，不是安全边界。
 - **`pathmap_sweep` 只报告、不删东西**；真要删，是你自己动手。
 - **登记数据没有别处备份**，删掉 `dataDir` 就没了。
 - **登记写错，它会很有信心地把 agent 导向错的地方**，而且不会提示你。
@@ -54,7 +55,7 @@
    `"dsh-pathmap": "link:<clone 下来的绝对路径>"`（Windows 路径里的反斜杠要么写成 `\\`，要么直接用正斜杠 `/`）
 3. 把插件加进该 profile 的 bundle / patch 列表
 4. **完全退出 DSH 再打开**。别依赖热更新：插件是热加载的，改完当场生效，但真出问题时往往不报错，只是行为变得诡异——所以能重启就重启。
-5. 把配置里的 `dataDir` 改成**你自己机器上的目录**。默认值 `D:\deepseek工作区\路径地图` 是作者机器上的路径，在你这边大概率不存在；不改的话，每次查询都会报找不到 `index.json`。
+5. 把配置里的 `dataDir` 改成**你自己机器上的目录**。默认值 `D:\deepseek工作区\路径地图` 是作者机器上的路径，在你这边大概率不存在；不改的话，每次查询都会报找不到 `index.json`。目录要你自己先建好——插件不建目录，找不到 `index.json` 就直接报错。
 
 ## 它不自带数据
 
@@ -138,9 +139,10 @@ pathmap_register  path=D:\deepseek工作区\工具箱\插件
 
 | 键 | 类型 | 说明 |
 |---|---|---|
-| `dataDir` | string | 数据目录，默认 `D:\deepseek工作区\路径地图` |
-| `governanceMode` | `deny` \| `ask` | 未授权的治理路径写入如何处理，默认 `deny` |
+| `dataDir` | string | 数据目录，默认 `D:\deepseek工作区\路径地图`；目录必须已存在 |
+| `governanceMode` | `deny` \| `ask` | 未授权写入的处理方式，默认 `deny`。`ask` 在完全权限会话下会把拒绝理由丢掉 |
 | `governanceAllow` | string[] | 免授权的路径白名单 |
+| `blockGovernanceWrites` | boolean | 设为 `false` 关掉治理闸门，默认 `true` |
 
 ## 兼容性
 
