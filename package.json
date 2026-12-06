@@ -24,7 +24,16 @@
     "pathmap",
     "agent-tools"
   ],
+  "author": "洛雪曦 <2638430990@qq.com>",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/a3025sdf/dsh-pathmap.git"
+  },
+  "homepage": "https://github.com/a3025sdf/dsh-pathmap#readme",
+  "bugs": {
+    "url": "https://github.com/a3025sdf/dsh-pathmap/issues"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
