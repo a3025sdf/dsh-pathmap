@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Path map",
+    "description": "Semantic directory map for the workspace: find where a tool, asset or project lives before traversing, and record a path once so the next search hits it directly."
+  }
+}

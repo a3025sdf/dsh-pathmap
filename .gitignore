@@ -1,0 +1,6 @@
+node_modules/
+路径地图/
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store

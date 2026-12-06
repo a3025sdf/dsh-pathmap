@@ -1,0 +1,5 @@
+- insert:
+    - id: pathmap
+      name: 'dsh-pathmap'
+      config:
+        dataDir: 'D:\deepseek工作区\路径地图'

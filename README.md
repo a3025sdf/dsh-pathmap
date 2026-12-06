@@ -1,0 +1,137 @@
+# 路径地图（dsh-pathmap）
+
+> **English**: A semantic directory map for DeepSeek Harness — register the paths you actually use, so the agent finds them in one shot instead of crawling your disk. All code in this repository was written by DSH itself.
+
+## 为什么会有这东西
+
+这是一个我本来想解决的插件：有一些常用路径，DSH 不知道，它找东西是**全盘搜索、挖地三尺**，翻遍全盘也不去看我的路径大全。尤其是上下文一压缩，之前翻到过的也忘了，于是从头再挖。
+
+反正做出来之后，我的 DSH 确实在一些时候能一击即中、省了时间。前提是先把这些路径收录进来。
+
+**这东西确实有点用，但我没统计过它究竟用上了几次。如有帮助，纯属意外。**
+
+## 可能有的毛病（丑话写前面）
+
+- 它可能有一些其他功能，也可能有很多弊端——我没检完。
+- 除了查路径，其他东西都是我和 DSH 讨论出来的，大部分我自己不用。
+- 收录质量完全取决于你登记得准不准。登记错了，它会很有信心地把你导向错的地方。
+- 治理那部分（写入闸门、授权文件、审批面板）是后加的，逻辑比查路径复杂得多，也更容易出洋相。
+
+如果真的有人取用这个插件，请自行审核，或者让您的 AI 审核。**本人及本人使用的 DSH 不对其功能负责。**
+
+## 它不做什么
+
+- **不是访问监控器**：不记录你读过写过什么。唯一的拦截是你自己开了治理闸门之后，它挡"写治理文件"这一件事。
+- **不是全盘索引**：只登记目录，不索引单个文件。
+- **不替代交接文档**：它只回答"东西在哪、这片是干什么的"，会话状态不归它管。
+
+## 安装
+
+本插件没有发布到 npm，从源码装：
+
+1. `git clone https://github.com/a3025sdf/dsh-pathmap.git`（配了 SSH key 的可以换成 `git@github.com:a3025sdf/dsh-pathmap.git`）
+2. 在你的 DSH profile（`~/.dsh/profiles/<名字>/`）的 `package.json` 里加一行依赖：
+   `"dsh-pathmap": "link:<clone 下来的绝对路径>"`
+3. 把插件加进该 profile 的 bundle / patch 列表
+4. **完全退出 DSH 再打开**（不要依赖热启动）
+
+## 它不自带数据
+
+装完直接问路径是查不到东西的——它读的是你自己的登记表。先准备两个文件：
+
+`<dataDir>\index.json`
+
+```json
+{
+  "duties": [
+    { "id": "general", "shard": "shards/general.json" }
+  ]
+}
+```
+
+`<dataDir>\shards\general.json`
+
+```json
+{
+  "entries": [
+    {
+      "id": "general-tools",
+      "name": "工具目录",
+      "path": "D:\\tools",
+      "aliases": ["工具", "tools"],
+      "tags": ["#工具"],
+      "summary": "临时工具都放这里",
+      "role": "tool",
+      "level": "🟢",
+      "duty": "general",
+      "state": "active"
+    }
+  ]
+}
+```
+
+`duties[].id` 与 `shard` 的对应关系就是职责分片；一个分片坏了不影响其他职责。之后用 `pathmap_register` 往上加，就不用再手改 JSON。
+
+## 30 秒上手
+
+```
+pathmap_register  path=D:\deepseek工作区\工具箱\插件
+                  name=工具箱插件
+                  summary=自己写的 DSH 插件源码，改这里等于改运行中的行为
+                  role=tool  duty=general
+```
+
+以后问"插件在哪"，`pathmap_query` 一次命中，不用再爬盘。
+
+## 工具
+
+| 工具 | 作用 |
+|---|---|
+| `pathmap_query` | 按名字 / 别名 / 标签 / 口语查路径，返回路径、级别、角色、职责、用途 |
+| `pathmap_where` | 按具体路径反查归属与权限级别（写文件前确认"这里能不能动"） |
+| `pathmap_list` | 列已登记条目，可按角色或职责过滤 |
+| `pathmap_register` | 登记一条路径（一条记录覆盖一片目录） |
+| `pathmap_update` | 改或作废一条登记（作废用 retired，保留历史） |
+| `pathmap_scan` | 扫已知根，列出没被专门条目覆盖的目录 |
+| `pathmap_verify` | 校验登记的路径是否还存在（改名、移盘、未挂载） |
+| `pathmap_sweep` | 生命周期扫描：temp / trash 里哪些超期了（只报告，不动手） |
+| `pathmap_grants` | 只读查看治理写入授权与过期时间 |
+
+治理审批面板在配套插件 `dsh-pathmap-panel` 里，不装也不影响上面九个工具。
+
+## 它会写你磁盘的哪里
+
+默认 `dataDir = D:\deepseek工作区\路径地图\`，目录下：
+
+- `index.json` — 职责索引（你自己准备，插件只读）
+- `shards/<职责>.json` — 登记条目（按职责分片）
+- `journal.jsonl` — 追加日志，登记/修改时自动写一行
+- `governance-grant.json` — 治理授权文件，首次启动自动补齐
+- `pending-approvals.json` — 被拦下的写入申请，产生时才有
+
+它不碰这个目录以外的文件。删掉 `dataDir` 等于清空所有登记，没有别处备份。
+
+## 配置
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `dataDir` | string | 数据目录，默认 `D:\deepseek工作区\路径地图` |
+| `governanceMode` | `deny` \| `ask` | 未授权的治理路径写入如何处理，默认 `deny` |
+| `governanceAllow` | string[] | 免授权的路径白名单 |
+
+## 兼容性
+
+- **DSH**：在 `0.2.2-rc.5` 上写的，也只在这个版本上跑过。
+- **平台**：Windows。`pathmap_scan` 里写死了根 `D:\WorkSpace-DSH-Game`，换平台或换机器要改代码。
+
+## 卸载
+
+删掉 profile 里的插件条目 → 完全退出 DSH → 删 `dataDir`（登记数据在里面，删了就没有了）。
+
+## 授权
+
+MIT，见 [LICENSE](LICENSE)。
+
+## 作者
+
+洛雪曦（笔名）。全部代码由我的 DSH 编写；人负责提需求、骂它、以及决定什么时候上。我读了一遍，大部分没读懂。
