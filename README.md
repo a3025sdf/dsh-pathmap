@@ -2,6 +2,8 @@
 
 > **English**: A semantic directory map for DeepSeek Harness — register the paths you actually use, so the agent finds them in one shot instead of crawling your disk. All code in this repository was written by DSH itself.
 
+> **注意**：这份 README 我让 DSH 审过两次，仍然不一定可靠。**以代码为准。**
+
 ## 为什么会有这东西
 
 这是一个我本来想解决以下问题的插件：有一些常用路径，DSH 不知道，它找东西是**全盘搜索、挖地三尺**，翻遍全盘也不去看我的路径大全。尤其是上下文一压缩，之前翻到过的也忘了，于是从头再挖。
