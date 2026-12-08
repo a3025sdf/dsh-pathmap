@@ -1089,6 +1089,55 @@ function governanceCardKind(dataDir) {
   };
 }
 
+/** 诊断用：卡片链路是否就绪（服务在不在、工具注册了没、kind 注册成功没）。 */
+function cardStatusTool(ctx, statusRef) {
+  return defineTool({
+    name: 'pathmap_card_status',
+    description: '诊断：卡片审批链路是否就绪——actionCards 服务是否存在、propose_action 工具是否注册、本插件 kind 是否注册成功。只读。',
+    parameters: {},
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['service', 'tool', 'registered', 'tools'],
+        properties: {
+          service: { type: 'boolean' },
+          tool: { type: 'boolean' },
+          registered: { type: 'boolean' },
+          tools: { type: 'integer' },
+          error: { type: 'string' },
+        },
+      },
+      render: (_args, v) => textBlock(
+        `actionCards 服务：${v.service ? '在' : '不在'}\n`
+        + `propose_action 工具：${v.tool ? '已注册' : '未注册'}\n`
+        + `本插件 kind：${v.registered ? '已注册' : '未注册'}（工具总数 ${v.tools}）`
+        + (v.error ? `\n错误：${v.error}` : ''),
+      ),
+    },
+    isConcurrencySafe: () => true,
+    async execute() {
+      let service = false;
+      let tool = false;
+      let tools = 0;
+      let error = statusRef.error || '';
+      try {
+        service = !!ctx.get?.('actionCards');
+      } catch (e) {
+        error = error || String(e?.message ?? e);
+      }
+      try {
+        const defs = ctx.tools.definitions?.() ?? [];
+        tools = defs.length;
+        tool = defs.some((d) => d?.name === 'propose_action');
+      } catch (e) {
+        error = error || String(e?.message ?? e);
+      }
+      return { service, tool, registered: statusRef.registered, tools, error };
+    },
+  });
+}
+
 export function apply(ctx, config) {
   const dataDir = typeof config?.dataDir === 'string' && config.dataDir.length > 0
     ? config.dataDir
@@ -1105,10 +1154,26 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.tools.register(sweepTool(dataDir)), 'pathmap: sweep tool');
   ctx.effect(() => ctx.tools.register(grantsTool(dataDir)), 'pathmap: grants tool');
   // 卡片式审批：宿主没装 actionCards 就跳过，工具与面板照常可用
+  const card = { registered: false, error: '' };
   const actionCards = ctx.get?.('actionCards');
-  if (actionCards?.register) {
-    ctx.effect(() => actionCards.register(governanceCardKind(dataDir)), 'pathmap: governance card kind');
+  if (actionCards && typeof actionCards.register === 'function') {
+    try {
+      ctx.effect(() => {
+        try {
+          return actionCards.register(governanceCardKind(dataDir));
+        } catch (e) {
+          card.error = `register 失败：${String(e?.message ?? e)}`;
+          return () => {};
+        }
+      }, 'pathmap: governance card kind');
+      card.registered = true;
+    } catch (e) {
+      card.error = `effect 失败：${String(e?.message ?? e)}`;
+    }
+  } else {
+    card.error = 'actionCards 服务不可用';
   }
+  ctx.effect(() => ctx.tools.register(cardStatusTool(ctx, card)), 'pathmap: card status tool');
   ctx.effect(() => { void ensureGrantFile(dataDir); }, 'pathmap: ensure grant file');
 
   // 治理闸门：拦 write/edit 打到治理路径。
