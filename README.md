@@ -121,11 +121,12 @@ pathmap_register  path=D:\deepseek工作区\工具箱\插件
 | `pathmap_scan` | 扫已知根（`dataDir` 的上一级 + 写死的 `D:\WorkSpace-DSH-Game`），列出没被专门条目覆盖的目录 |
 | `pathmap_verify` | 校验登记的路径是否还存在（改名、移盘、未挂载） |
 | `pathmap_sweep` | 生命周期扫描：temp / trash 里哪些超期了（只报告，不动手） |
-| `pathmap_grants` | 只读查看治理写入授权与过期时间 |
+| `pathmap_grants` | 只读查看治理写入授权、作用域与过期时间 |
+| `pathmap_card_status` | 诊断：卡片审批链路是否就绪（服务在不在、工具注册没、kind 注册没）。只读 |
 
 这几个工具我只常用 `query`、`register`、`where` 三个；其余是按代码里的样子写的，实际用起来什么手感我不保证。
 
-治理审批是一张对话里的卡片：被拦下后 agent 载入 `pathmap-governance` 技能、调用 `propose_action`，你在卡片上点「本会话 / 全局 / 一次」。卡片由配套插件 [`dsh-pathmap-panel`](https://github.com/a3025sdf/dsh-pathmap-panel) 注册主体，并依赖官方 `@deepseek-ai/dsh-action-cards`；不装也不影响上面九个工具，只是被拦下后没法点批准，只能手工签发授权。
+治理审批是一张对话里的卡片：被拦下后 agent 载入 `pathmap-governance` 技能、调用 `propose_action`，你在卡片上点「本会话 / 全局 / 一次 / 不做」。卡片由配套插件 [`dsh-pathmap-panel`](https://github.com/a3025sdf/dsh-pathmap-panel) 注册主体，并依赖官方 `@deepseek-ai/dsh-action-cards`；**技能是必需件**，不装技能模型不知道要调 `propose_action`。不装卡片这一套也不影响上面十个工具，只是被拦下后没法点批准，只能手工签发授权。
 
 ## 它会写你磁盘的哪里
 
@@ -134,7 +135,7 @@ pathmap_register  path=D:\deepseek工作区\工具箱\插件
 - `index.json` — 职责索引（你自己准备，插件只读）
 - `shards/<职责>.json` — 登记条目（按职责分片）
 - `journal.jsonl` — 追加日志，登记/修改时自动写一行
-- `governance-grant.json` — 治理授权文件，首次启动自动补齐
+- `governance-grant.json` — 治理授权文件，首次启动自动补齐（目录得先存在，见安装第 5 步）
 - `pending-approvals.json` — 被拦下的写入申请，产生时才有
 
 它只往这个目录里写（我没逐行核过写盘路径）。删掉 `dataDir` 等于清空所有登记，没有别处备份。
@@ -156,6 +157,29 @@ pathmap_register  path=D:\deepseek工作区\工具箱\插件
 ## 卸载
 
 删掉 profile 里的插件条目 → 完全退出 DSH → 删 `dataDir`（登记数据在里面，删了就没有了）。
+
+## 授权作用域
+
+卡片上三个放行按钮，写进 `governance-grant.json` 的是不同 `scope`：
+
+| 按钮 | scope | 生效范围 | 期限 |
+|---|---|---|---|
+| 本会话 | `session` | 只有发起这次写入的那个会话（按会话 id 匹配） | 永久 |
+| 全局 | `global` | 所有会话 | 永久 |
+| 一次 | `global` + `oneShot` | 所有会话 | 10 分钟，用掉即消失 |
+
+老数据里没有 `scope` 字段的授权，一律按 `global` 处理——升级不会让已有授权失效。
+
+## 更新说明（2026-12-08）
+
+我本来只是想要给授权加一个回调。然后鲸鱼告诉我，好像这个插件有什么 web 服务，有可能有点安全性问题。于是我让它修了修，现在似乎依赖官方插件了，大概吧——反正我也看不懂。
+
+顺带记一下它**拦不住**什么，免得有人误会：
+
+- **命令行写文件**：`pwsh` 的 `Set-Content`、`Out-File`、`Remove-Item` 之类，闸门完全不看。
+- **git**：`git checkout -- <文件>`、`git restore` 能把改动直接写回去，闸门看不见子进程。
+- **脚本 / 其它程序**自己写文件，也不经过 `write` / `edit` 这两个工具。
+- 所以它只防「模型顺手改治理文件」，不防有意绕过；绕过之后也没有报警，只能靠 `git diff` 自己发现。
 
 ## 授权
 
