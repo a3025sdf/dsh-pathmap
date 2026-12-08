@@ -125,7 +125,7 @@ pathmap_register  path=D:\deepseek工作区\工具箱\插件
 
 这几个工具我只常用 `query`、`register`、`where` 三个；其余是按代码里的样子写的，实际用起来什么手感我不保证。
 
-治理审批面板在配套插件 [`dsh-pathmap-panel`](https://github.com/a3025sdf/dsh-pathmap-panel) 里——实验性，可靠性不如本插件。不装也不影响上面九个工具；那块我基本没跑过。
+治理审批是一张对话里的卡片：被拦下后 agent 载入 `pathmap-governance` 技能、调用 `propose_action`，你在卡片上点「本会话 / 全局 / 一次」。卡片由配套插件 [`dsh-pathmap-panel`](https://github.com/a3025sdf/dsh-pathmap-panel) 注册主体，并依赖官方 `@deepseek-ai/dsh-action-cards`；不装也不影响上面九个工具，只是被拦下后没法点批准，只能手工签发授权。
 
 ## 它会写你磁盘的哪里
 
