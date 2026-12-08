@@ -1018,6 +1018,10 @@ export function apply(ctx, config) {
           tool: String(exec?.name ?? ''),
           at: new Date().toISOString(),
           reason: '',
+          // 面板批准后要凭这个 id 唤醒原会话（agent.followup），所以必须记下来
+          sessionId: (() => {
+            try { return ctx.get?.('agents')?.currentInitiator?.()?.id ?? ''; } catch { return ''; }
+          })(),
         });
       } catch {
         /* 记队列失败不影响拦截 */
