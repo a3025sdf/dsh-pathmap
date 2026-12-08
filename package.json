@@ -1,6 +1,6 @@
 {
   "name": "dsh-pathmap",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Path map: a semantic directory map for the workspace — query where a tool or asset lives before traversing.",
   "main": "index.js",

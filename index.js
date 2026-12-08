@@ -849,7 +849,14 @@ async function ensureGrantFile(dataDir) {
   }
 }
 
-async function loadGrants(dataDir) {
+/** 授权是否覆盖这次调用：没写 scope 的老数据一律当全局（向后兼容）。 */
+function grantCovers(g, sessionId) {
+  const scope = g?.scope === 'session' ? 'session' : 'global';
+  if (scope === 'global') return true;
+  return typeof sessionId === 'string' && sessionId !== '' && g.sessionId === sessionId;
+}
+
+async function loadGrants(dataDir, sessionId = '') {
   const p = grantPath(dataDir);
   if (!existsSync(p)) return { all: [], active: [] };
   try {
@@ -858,9 +865,11 @@ async function loadGrants(dataDir) {
     const now = Date.now();
     const active = all.filter((g) => {
       if (!g || typeof g.path !== 'string' || !g.path) return false;
-      if (!g.expiresAt) return true;
-      const t = Date.parse(g.expiresAt);
-      return Number.isFinite(t) ? t > now : false;
+      if (g.expiresAt) {
+        const t = Date.parse(g.expiresAt);
+        if (!Number.isFinite(t) || t <= now) return false;
+      }
+      return grantCovers(g, sessionId);
     });
     return { all, active };
   } catch {
@@ -912,6 +921,8 @@ function grantsTool(dataDir) {
                 reason: { type: 'string' },
                 expiresAt: { type: 'string' },
                 oneShot: { type: 'boolean' },
+                scope: { type: 'string' },
+                sessionId: { type: 'string' },
                 active: { type: 'boolean' },
               },
             },
@@ -920,28 +931,34 @@ function grantsTool(dataDir) {
       },
       render: (_args, v) => textBlock(
         v.all.length === 0
-          ? `没有任何授权。授权文件：${v.file}\n签发表格：{"id":"g1","path":"要放行的路径","reason":"为什么","expiresAt":null,"oneShot":false}`
-          : `${v.file}\n有效授权 ${v.active} / 共 ${v.all.length} 条\n\n`
-            + v.all.map((g) => `${g.active ? '✅' : '⌛'} ${g.path}\n    ${g.reason}${g.oneShot ? '（一次性）' : ''}${g.expiresAt ? ` · 至 ${g.expiresAt}` : ''}`).join('\n'),
+          ? `没有任何授权。授权文件：${v.file}\n签发表格：{"id":"g1","path":"要放行的路径","reason":"为什么","expiresAt":null,"oneShot":false,"scope":"global"}`
+          : `${v.file}\n有效授权 ${v.active} / 共 ${v.all.length} 条（按当前会话计算）\n\n`
+            + v.all.map((g) => `${g.active ? '✅' : '⌛'} ${g.path}\n    ${g.reason}${g.scope === 'session' ? '（仅本会话）' : '（全局）'}${g.oneShot ? '（一次性）' : ''}${g.expiresAt ? ` · 至 ${g.expiresAt}` : ''}`).join('\n'),
       ),
     },
     isConcurrencySafe: () => true,
     async execute() {
-      const { all, active } = await loadGrants(dataDir);
+      const sessionId = (() => {
+        try { return ctx.get?.('agents')?.currentInitiator?.()?.id ?? ''; } catch { return ''; }
+      })();
+      const { all, active } = await loadGrants(dataDir, sessionId);
       const now = Date.now();
       return {
         file: grantPath(dataDir),
         active: active.length,
         all: all.map((g) => {
           const exp = g.expiresAt ? Date.parse(g.expiresAt) : null;
-          const isActive = exp === null ? true : Number.isFinite(exp) && exp > now;
+          const alive = exp === null ? true : Number.isFinite(exp) && exp > now;
+          const scope = g.scope === 'session' ? 'session' : 'global';
           return {
             id: String(g.id ?? ''),
             path: String(g.path ?? ''),
             reason: String(g.reason ?? ''),
             expiresAt: g.expiresAt ? String(g.expiresAt) : '不过期',
             oneShot: g.oneShot === true,
-            active: isActive,
+            scope,
+            sessionId: scope === 'session' ? String(g.sessionId ?? '') : '',
+            active: alive && grantCovers(g, sessionId),
           };
         }),
       };
@@ -999,7 +1016,11 @@ export function apply(ctx, config) {
       const hit = governanceCache.paths.find((p) => isUnder(target, p));
       if (!hit) return undefined;
 
-      const { active } = await loadGrants(dataDir);
+      // 这次调用属于哪个会话：会话级授权要用它匹配，待批记录也要记住它才能回话
+      const sessionId = (() => {
+        try { return ctx.get?.('agents')?.currentInitiator?.()?.id ?? ''; } catch { return ''; }
+      })();
+      const { active } = await loadGrants(dataDir, sessionId);
       const grant = active.find((g) => isUnder(target, g.path));
       if (grant) {
         if (grant.oneShot === true) await consumeOneShot(dataDir, grant);
@@ -1019,9 +1040,7 @@ export function apply(ctx, config) {
           at: new Date().toISOString(),
           reason: '',
           // 面板批准后要凭这个 id 唤醒原会话（agent.followup），所以必须记下来
-          sessionId: (() => {
-            try { return ctx.get?.('agents')?.currentInitiator?.()?.id ?? ''; } catch { return ''; }
-          })(),
+          sessionId,
         });
       } catch {
         /* 记队列失败不影响拦截 */
