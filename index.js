@@ -1153,25 +1153,21 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.tools.register(updateTool(dataDir)), 'pathmap: update tool');
   ctx.effect(() => ctx.tools.register(sweepTool(dataDir)), 'pathmap: sweep tool');
   ctx.effect(() => ctx.tools.register(grantsTool(dataDir)), 'pathmap: grants tool');
-  // 卡片式审批：宿主没装 actionCards 就跳过，工具与面板照常可用
+  // 卡片式审批：actionCards 是后加载的服务，用 ctx.inject 等它就绪再注册 kind
   const card = { registered: false, error: '' };
-  const actionCards = ctx.get?.('actionCards');
-  if (actionCards && typeof actionCards.register === 'function') {
-    try {
-      ctx.effect(() => {
-        try {
-          return actionCards.register(governanceCardKind(dataDir));
-        } catch (e) {
-          card.error = `register 失败：${String(e?.message ?? e)}`;
-          return () => {};
-        }
-      }, 'pathmap: governance card kind');
-      card.registered = true;
-    } catch (e) {
-      card.error = `effect 失败：${String(e?.message ?? e)}`;
-    }
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['actionCards'], (scoped) => {
+      try {
+        const ac = scoped.actionCards;
+        scoped.effect(() => ac.register(governanceCardKind(dataDir)), 'pathmap: governance card kind');
+        card.registered = true;
+        card.error = '';
+      } catch (e) {
+        card.error = `register 失败：${String(e?.message ?? e)}`;
+      }
+    });
   } else {
-    card.error = 'actionCards 服务不可用';
+    card.error = 'ctx.inject 不可用';
   }
   ctx.effect(() => ctx.tools.register(cardStatusTool(ctx, card)), 'pathmap: card status tool');
   ctx.effect(() => { void ensureGrantFile(dataDir); }, 'pathmap: ensure grant file');
