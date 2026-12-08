@@ -984,6 +984,111 @@ async function recordPending(dataDir, item) {
   return id;
 }
 
+/** 治理写入的卡片类型：被闸门拦下后，模型调 propose_action 出卡，主人点按钮写授权。 */
+function governanceCardKind(dataDir) {
+  const labelOf = (verb) => (verb === 'session' ? '仅本会话长期' : (verb === 'once' ? '全局一次性' : '全局长期'));
+  return {
+    action: 'pathmap-governance',
+    skill: 'pathmap-governance',
+    invitation: '把这次被拦下的治理写入提交给主人批准',
+    details: {
+      // 官方约定是 zod schema；这里只手写 safeParse，省掉一个 zod 依赖
+      safeParse(value) {
+        const v = value && typeof value === 'object' ? value : {};
+        const path = String(v.path ?? '');
+        const govPath = String(v.govPath ?? '');
+        if (!path || !govPath) {
+          return { success: false, error: { issues: [{ path: [], message: 'path 与 govPath 必填' }] } };
+        }
+        return {
+          success: true,
+          data: {
+            path,
+            govPath,
+            tool: String(v.tool ?? ''),
+            pendingId: String(v.pendingId ?? ''),
+          },
+        };
+      },
+    },
+    verbs: {
+      once: { writes: true, global: true },
+      session: { writes: true },
+      global: { writes: true, global: true },
+    },
+    async act(agent, proposal, verb) {
+      const d = proposal.details;
+      const sessionId = String(agent?.id ?? '');
+      if (verb === 'session' && !sessionId) {
+        return { status: 'refused', reason: '拿不到会话 id，无法做会话级授权' };
+      }
+      const scope = verb === 'session' ? 'session' : 'global';
+      const oneShot = verb === 'once';
+      const grantFile = grantPath(dataDir);
+      let raw = { version: 1, grants: [] };
+      try {
+        raw = JSON.parse(await readFile(grantFile, 'utf8'));
+      } catch {
+        /* 文件不存在或坏了：用默认模板覆盖写 */
+      }
+      const grants = Array.isArray(raw.grants) ? raw.grants : [];
+      const sameScope = (g) => (g.scope === 'session' ? g.sessionId === sessionId : (g.scope ?? 'global') === 'global');
+      const existing = grants.find((g) => g.path === d.govPath && sameScope(g));
+      const grant = {
+        id: existing?.id ?? `g-${Date.now().toString(36)}`,
+        path: d.govPath,
+        scope,
+        sessionId: scope === 'session' ? sessionId : '',
+        reason: `主人经卡片${labelOf(verb)}授权：${d.path}`,
+        createdAt: new Date().toISOString(),
+        expiresAt: oneShot ? new Date(Date.now() + 10 * 60 * 1000).toISOString() : null,
+        oneShot,
+      };
+      raw.grants = existing
+        ? grants.map((g) => (g.id === grant.id ? { ...g, ...grant } : g))
+        : [...grants, grant];
+      await writeFile(grantFile, JSON.stringify(raw, null, 2), 'utf8');
+      try {
+        await appendFile(
+          join(dataDir, 'journal.jsonl'),
+          `${JSON.stringify({ at: new Date().toISOString(), op: 'card-approve', verb, scope, path: d.path, govPath: d.govPath, grantId: grant.id })}\n`,
+          'utf8',
+        );
+      } catch {
+        /* 日志失败不影响授权 */
+      }
+      if (d.pendingId) {
+        try {
+          const pf = join(dataDir, 'pending-approvals.json');
+          const cur = JSON.parse(await readFile(pf, 'utf8'));
+          cur.items = (Array.isArray(cur.items) ? cur.items : []).filter((x) => x.id !== d.pendingId);
+          await writeFile(pf, JSON.stringify(cur, null, 2), 'utf8');
+        } catch {
+          /* 队列清理失败不影响授权 */
+        }
+      }
+      let notified = false;
+      try {
+        if (typeof agent?.followup === 'function') {
+          agent.followup({
+            id: `card-approve-${proposal.callId}`,
+            role: 'user',
+            content: [{ type: 'text', text: `【治理授权】${labelOf(verb)}批准：${d.govPath}\n刚才被拦下的写入（${d.path}）现在可以重试。` }],
+            source: { kind: 'user' },
+          });
+          notified = true;
+        }
+      } catch {
+        notified = false;
+      }
+      return {
+        status: 'settled',
+        decision: { callId: proposal.callId, action: 'pathmap-governance', phase: 'settled', data: { verb, scope, notified } },
+      };
+    },
+  };
+}
+
 export function apply(ctx, config) {
   const dataDir = typeof config?.dataDir === 'string' && config.dataDir.length > 0
     ? config.dataDir
@@ -999,6 +1104,11 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.tools.register(updateTool(dataDir)), 'pathmap: update tool');
   ctx.effect(() => ctx.tools.register(sweepTool(dataDir)), 'pathmap: sweep tool');
   ctx.effect(() => ctx.tools.register(grantsTool(dataDir)), 'pathmap: grants tool');
+  // 卡片式审批：宿主没装 actionCards 就跳过，工具与面板照常可用
+  const actionCards = ctx.get?.('actionCards');
+  if (actionCards?.register) {
+    ctx.effect(() => actionCards.register(governanceCardKind(dataDir)), 'pathmap: governance card kind');
+  }
   ctx.effect(() => { void ensureGrantFile(dataDir); }, 'pathmap: ensure grant file');
 
   // 治理闸门：拦 write/edit 打到治理路径。
@@ -1027,24 +1137,27 @@ export function apply(ctx, config) {
         return undefined; // 已授权，放行
       }
 
-      const reason = `治理路径受保护（命中 ${hit}）：${target}\n`
-        + `没有有效授权，本次写入被拒绝。授权文件：${grantPath(dataDir)}\n`
-        + '请向主人申请：说明要写哪个文件、写什么、为什么；主人同意后由主人签发授权'
-        + '（往 grants 数组加一条 {id, path, reason, expiresAt, oneShot}），或直接在「设置 → 治理授权」面板点批准。';
-      // 记进待批队列，设置页的「治理授权」面板会列出来
+      // 记进待批队列；拿到 id 之后写进拒绝理由，模型才知道要报哪一条
+      let pendingId = '';
       try {
-        await recordPending(dataDir, {
+        pendingId = await recordPending(dataDir, {
           path: target,
           govPath: hit,
           tool: String(exec?.name ?? ''),
           at: new Date().toISOString(),
           reason: '',
-          // 面板批准后要凭这个 id 唤醒原会话（agent.followup），所以必须记下来
+          // 批准后要凭这个 id 唤醒原会话（agent.followup），所以必须记下来
           sessionId,
         });
       } catch {
         /* 记队列失败不影响拦截 */
       }
+      const reason = `治理路径受保护（命中 ${hit}）：${target}\n`
+        + `没有有效授权，本次写入被拒绝。授权文件：${grantPath(dataDir)}\n`
+        + `待批 id：${pendingId || '（未能入队）'}\n`
+        + '要主人批准：先 skill(pathmap-governance)，再 propose_action(action="pathmap-governance", '
+        + `details={path:"${target}", govPath:"${hit}", tool:"${String(exec?.name ?? '')}", pendingId:"${pendingId}"})。`
+        + '不要重试，也不要绕过闸门；批准后会有消息叫醒这个会话。';
       const mode = config?.governanceMode === 'ask' ? 'ask' : 'deny';
       return {
         kind: mode,
